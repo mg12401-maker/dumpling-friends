@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#173d32">
+  <meta name="build" content="2026-12-07.1">
+  <title>Dumpling Friends — Una aventura en el jardín mágico</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: #102d26; font-family: Georgia, "Trebuchet MS", sans-serif; }
+    body { display: grid; place-items: center; padding: 18px; overflow-x: hidden; }
+    .film-shell { width: min(1100px, 100%); }
+    .topline { display:flex; justify-content:space-between; align-items:center; gap:12px; color:#d9eadb; margin:0 2px 10px; font: 12px/1.4 system-ui,sans-serif; letter-spacing:.12em; text-transform:uppercase; }
+    .brand { color:#f3e9c7; font-weight:700; }
+    .stage { position:relative; overflow:hidden; border:1px solid rgba(235,244,208,.28); border-radius:22px; background:#9bd7b0; box-shadow:0 25px 80px rgba(0,0,0,.38); aspect-ratio:16/9; }
+    canvas { display:block; width:100%; height:100%; }
+    .cover { position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:20px; background:linear-gradient(180deg,rgba(11,45,34,.12),rgba(11,45,34,.65)); color:#fff8df; transition:opacity .8s ease; }
+    .cover.hidden { opacity:0; pointer-events:none; }
+    .cover-card { max-width:560px; }
+    .cover h1 { margin:0; font-size:clamp(34px,7vw,76px); line-height:.98; text-shadow:0 5px 0 rgba(26,72,52,.25),0 10px 28px rgba(0,0,0,.22); }
+    .cover p { margin:16px 0 22px; font:clamp(13px,2vw,17px)/1.5 system-ui,sans-serif; }
+    .start { border:0; border-radius:999px; padding:13px 25px; background:#fff2c8; color:#24513b; font:700 15px system-ui,sans-serif; cursor:pointer; box-shadow:0 5px 0 #d3c08e; }
+    .start:focus-visible { outline:3px solid white; outline-offset:4px; }
+    .caption { position:absolute; left:0; right:0; bottom:0; text-align:center; padding:22px 12px 13px; color:rgba(255,250,224,.9); font:12px system-ui,sans-serif; pointer-events:none; background:linear-gradient(transparent,rgba(12,43,33,.22)); }
+    .below { display:flex; justify-content:space-between; align-items:center; gap:14px; margin:11px 3px 0; color:#c9ddce; font:12px system-ui,sans-serif; }
+    .track { height:4px; background:rgba(240,245,215,.2); border-radius:10px; overflow:hidden; flex:1; }
+    .fill { height:100%; width:0%; background:#f5e6ae; }
+    .note { margin:14px 3px 0; color:#b7cdbd; font:12px/1.55 system-ui,sans-serif; }
+    @media (max-width:600px) { body{padding:8px}.stage{border-radius:12px}.topline{font-size:10px}.below{font-size:10px}.caption{font-size:10px} }
+  </style>
+</head>
+<body>
+  <main class="film-shell">
+    <div class="topline"><span class="brand">✦ Un cortometraje mágico</span><span>Dumpling Friends</span></div>
+    <section class="stage" aria-label="Película animada Dumpling Friends">
+      <canvas id="film" width="1280" height="720" aria-label="Mochi y Bubu viven una aventura en un jardín mágico"></canvas>
+      <div class="cover" id="cover">
+        <div class="cover-card">
+          <h1>Dumpling<br>Friends</h1>
+          <p>Una pequeña aventura sobre la amistad<br>en un jardín lleno de magia.</p>
+          <button class="start" id="start">▶ Ver película</button>
+        </div>
+      </div>
+      <div class="caption" id="caption">Una historia sin palabras, contada con gestos, música y magia.</div>
+    </section>
+    <div class="below"><span id="clock">03:30</span><div class="track"><div class="fill" id="fill"></div></div><span id="status">Lista para comenzar</span></div>
+    <p class="note">Consejo: activa el sonido de tu Chromebook. La película comienza al pulsar «Ver película» porque algunos navegadores bloquean el audio automático.</p>
+  </main>
+
+<script>
+(() => {
+  "use strict";
+  const canvas = document.getElementById("film");
+  const ctx = canvas.getContext("2d");
+  const cover = document.getElementById("cover");
+  const startButton = document.getElementById("start");
+  const fill = document.getElementById("fill");
+  const clock = document.getElementById("clock");
+  const status = document.getElementById("status");
+  const caption = document.getElementById("caption");
+  const W = 1280, H = 720, DURATION = 210;
+  let playing = false, startedAt = 0, elapsed = 0, raf = 0, audio = null, lastFrame = 0;
+
+  const clamp = (v,a=0,b=1) => Math.max(a,Math.min(b,v));
+  const smooth = v => { v=clamp(v); return v*v*(3-2*v); };
+  const mix = (a,b,t) => a+(b-a)*t;
+  const hash = n => { const x=Math.sin(n*127.1+311.7)*43758.5453; return x-Math.floor(x); };
+
+  function roundedRect(x,y,w,h,r,fill,stroke) {
+    ctx.beginPath(); ctx.roundRect(x,y,w,h,r);
+    if(fill){ctx.fillStyle=fill;ctx.fill();}
+    if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=3;ctx.stroke();}
+  }
+  function ellipse(x,y,rx,ry,color) {
+    ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
+  }
+  function line(x1,y1,x2,y2,color,width=3) {
+    ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap="round";ctx.stroke();
+  }
+  function flower(x,y,s,t,petals=7) {
+    const sway=Math.sin(t*.8+x*.01)*.08;
+    ctx.save();ctx.translate(x,y);ctx.rotate(sway);
+    line(0,8*s,0,48*s,"#438b5c",5*s);
+    for(let i=0;i<petals;i++){
+      const a=i*Math.PI*2/petals;
+      ctx.save();ctx.rotate(a);
+      ellipse(0,-18*s,9*s,17*s,"#fff1c9");
+      ctx.restore();
+    }
+    ellipse(0,0,9*s,9*s,"#f5c96d");
+    ctx.restore();
+  }
+  function leaf(x,y,s,t,angle=0) {
+    ctx.save();ctx.translate(x,y);ctx.rotate(angle+Math.sin(t+x*.01)*.04);
+    ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(-65*s,-58*s,-112*s,0);ctx.quadraticCurveTo(-58*s,54*s,0,0);
+    ctx.fillStyle="#4eaa76";ctx.fill();ctx.strokeStyle="#2d8058";ctx.lineWidth=3;ctx.stroke();
+    line(0,0,-96*s,0,"#b0d995",2*s);
+    ctx.restore();
+  }
+  function butterfly(x,y,s,t,phase=0) {
+    const flap=Math.sin(t*8+phase)*.65;
+    ctx.save();ctx.translate(x,y+Math.sin(t*2+phase)*12);ctx.scale(s,s);
+    ctx.save();ctx.rotate(flap);ellipse(-9,-2,11,15,"#fff1c7");ctx.restore();
+    ctx.save();ctx.rotate(-flap);ellipse(9,-2,11,15,"#f5b8c4");ctx.restore();
+    line(0,-8,0,10,"#6c6b54",3);ctx.restore();
+  }
+  function sparkle(x,y,s,t,color="#fff3b5") {
+    const a=.55+.45*Math.sin(t*3+x);
+    ctx.save();ctx.globalAlpha=a;ctx.translate(x,y);ctx.rotate(t*.35);
+    line(-s,0,s,0,color,2);line(0,-s,0,s,color,2);
+    ctx.restore();
+  }
+  function background(t, night=0) {
+    const sky=ctx.createLinearGradient(0,0,0,H);
+    sky.addColorStop(0, night?"#496c70":"#9cdbbd");
+    sky.addColorStop(.62,night?"#8fb99c":"#d6efc2");
+    sky.addColorStop(1,"#f3e7b6");
+    ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+    // soft sun
+    const sun=ctx.createRadialGradient(1010,125,12,1010,125,190);
+    sun.addColorStop(0,"rgba(255,248,194,.8)");sun.addColorStop(1,"rgba(255,248,194,0)");
+    ctx.fillStyle=sun;ctx.fillRect(800,0,410,320);
+    // distant rolling hills
+    ctx.fillStyle="#8cc99a";ctx.beginPath();ctx.moveTo(0,390);
+    ctx.bezierCurveTo(180,260,330,330,490,365);ctx.bezierCurveTo(720,250,900,300,1280,360);ctx.lineTo(1280,720);ctx.lineTo(0,720);ctx.fill();
+    ctx.fillStyle="#64ae7d";ctx.beginPath();ctx.moveTo(0,460);
+    ctx.bezierCurveTo(260,360,430,430,650,450);ctx.bezierCurveTo(900,360,1100,405,1280,440);ctx.lineTo(1280,720);ctx.lineTo(0,720);ctx.fill();
+    // pond
+    const water=ctx.createLinearGradient(0,410,0,690);
+    water.addColorStop(0,"#8ed4c4");water.addColorStop(1,"#4da99c");
+    ctx.fillStyle=water;ctx.beginPath();ctx.ellipse(665,565,520,150,0,0,Math.PI*2);ctx.fill();
+    for(let i=0;i<15;i++){
+      const x=230+hash(i+2)*900, y=480+hash(i+28)*145;
+      const w=20+hash(i+45)*48;
+      ctx.globalAlpha=.2+.12*Math.sin(t*2+i);
+      line(x-w,y,x+w,y,"#efffe1",2);
+    }ctx.globalAlpha=1;
+    // banks and grass
+    ctx.fillStyle="#479564";ctx.beginPath();ctx.moveTo(0,490);ctx.quadraticCurveTo(250,415,460,490);ctx.quadraticCurveTo(850,440,1280,480);ctx.lineTo(1280,720);ctx.lineTo(0,720);ctx.fill();
+    for(let i=0;i<58;i++){
+      const x=hash(i+100)*W,y=500+hash(i+200)*210;
+      line(x,y,x-7+Math.sin(t+i)*5,y-14-hash(i+300)*20,"#347f56",2);
+    }
+    for(let i=0;i<16;i++) flower(25+i*82,530+Math.sin(i*4)*25,.42+hash(i)*.35,t);
+    for(let i=0;i<5;i++) butterfly(100+i*260,150+Math.sin(t*1.2+i)*38,.65,t,i);
+    for(let i=0;i<12;i++) sparkle(80+hash(i+500)*1120,80+hash(i+700)*360,.8+hash(i+900)*5,t+i);
+  }
+  function lily(x,y,s,t) {
+    ctx.save();ctx.translate(x,y+Math.sin(t*1.5+x)*5);ctx.scale(s,s);
+    ctx.beginPath();ctx.ellipse(0,8,75,25,0,0,Math.PI*2);ctx.fillStyle="#2c8d62";ctx.fill();
+    ctx.beginPath();ctx.moveTo(0,8);ctx.quadraticCurveTo(0,-25,-20,-55);ctx.quadraticCurveTo(20,-20,0,8);ctx.fillStyle="#b7d98a";ctx.fill();
+    ctx.restore();
+  }
+  function dumpling(x,y,s,t,kind="mochi",pose="idle",extra=0) {
+    const bubu=kind==="bubu";
+    let bob=Math.sin(t*4+(bubu?1.5:0))*5;
+    if(pose==="hop") bob-=Math.abs(Math.sin(t*5))*34;
+    if(pose==="wobble") bob+=Math.sin(t*17)*7;
+    const tilt=pose==="wobble"?Math.sin(t*17)*.12:Math.sin(t*1.5+(bubu?1:0))*.025;
+    ctx.save();ctx.translate(x,y+bob);ctx.rotate(tilt);ctx.scale(s,s);
+    // soft shadow
+    ellipse(0,63,55,13,"rgba(27,77,53,.18)");
+    // body
+    const grad=ctx.createLinearGradient(-35,-65,35,65);
+    grad.addColorStop(0,bubu?"#ffffff":"#fffdf1");grad.addColorStop(1,bubu?"#e8f2e8":"#eee9dc");
+    ctx.beginPath();ctx.moveTo(-57,35);ctx.bezierCurveTo(-70,-8,-51,-60,-9,-69);ctx.bezierCurveTo(28,-82,66,-48,60,-7);ctx.bezierCurveTo(67,31,40,59,0,59);ctx.bezierCurveTo(-38,61,-54,53,-57,35);ctx.fillStyle=grad;ctx.fill();
+    ctx.strokeStyle="rgba(166,160,139,.35)";ctx.lineWidth=2;ctx.stroke();
+    // cheeks
+    ellipse(-33,15,13,8,bubu?"#f7b8c2":"#f49eae");
+    ellipse(33,15,13,8,bubu?"#f7b8c2":"#f49eae");
+    // eyes blink
+    const blink=(Math.sin(t*1.7+(bubu?2:0))>.985)? .12:1;
+    ellipse(-20,-2,4,7*blink,"#514b48");ellipse(20,-2,4,7*blink,"#514b48");
+    // mouth expression
+    if(pose==="surprise"||pose==="wow"){ellipse(0,18,5,8,"#8c5c5b");}
+    else if(pose==="happy"){ctx.beginPath();ctx.arc(0,10,8,0,Math.PI);ctx.strokeStyle="#8c5c5b";ctx.lineWidth=3;ctx.stroke();}
+    else {ctx.beginPath();ctx.arc(0,9,5,.15,Math.PI-.15);ctx.strokeStyle="#8c5c5b";ctx.lineWidth=2.5;ctx.stroke();}
+    // tiny hands
+    const arm=Math.sin(t*4+(bubu?1:0))*5;
+    line(-49,28,-64,34+arm,"#eee9dc",8);line(49,28,64,34-arm,"#eee9dc",8);
+    // little feet
+    ellipse(-22,54,13,6,"#e8e1d5");ellipse(22,54,13,6,"#e8e1d5");
+    // glints
+    ellipse(-30,-30,7,3,"rgba(255,255,255,.8)");
+    ctx.restore();
+  }
+  function titleCard(t) {
+    ctx.fillStyle="rgba(19,57,43,.18)";ctx.fillRect(0,0,W,H);
+    for(let i=0;i<34;i++) sparkle(hash(i+12)*W,hash(i+89)*H,3+hash(i+90)*7,t+i);
+    const a=smooth((t-197)/4);
+    ctx.globalAlpha=a;
+    ctx.textAlign="center";
+    ctx.fillStyle="#fff6d5";
+    ctx.shadowColor="rgba(31,76,52,.35)";ctx.shadowBlur=18;ctx.shadowOffsetY=6;
+    ctx.font="bold 92px Georgia";ctx.fillText("Dumpling Friends",640,350);
+    ctx.shadowBlur=0;ctx.font="26px Georgia";ctx.fillText("Una aventura en el jardín mágico",640,405);
+    ctx.globalAlpha=1;
+  }
+  function drawScene(sec) {
+    const t=sec;
+    background(t, sec>185?1:0);
+    const waterY=555;
+    // floating stepping leaves
+    const leaves=[[420,505],[570,478],[720,500],[865,470],[1000,500]];
+    leaves.forEach((p,i)=>lily(p[0],p[1],.72+((i%2)*.12),t+i));
+    // story choreography
+    if(sec<35){
+      flower(1040,425,1.7,t,8);flower(940,450,1,t);
+      dumpling(390,510,1.12,t,"mochi","happy");
+      dumpling(550+Math.sin(t*1.3)*35,500,1.08,t,"bubu","hop");
+      butterfly(650,370,.9,t,3);
+    } else if(sec<65){
+      flower(1050,420,1.8,t,8);
+      dumpling(455,505,1.12,t,"mochi","idle");
+      dumpling(585,500,1.08,t,"bubu","wow");
+      // Bubu points toward flower
+      line(632,520,685,475,"#eee9dc",8);
+      sparkle(720,430,9,t);
+    } else if(sec<135){
+      flower(1080,425,1.5,t,8);
+      const q=(sec-65)/70;
+      const x1=mix(380,900,q), x2=mix(500,1010,q);
+      const hop1=(sec>83&&sec<98)||(sec>112&&sec<124);
+      const hop2=(sec>72&&sec<86)||(sec>100&&sec<115);
+      dumpling(x1,480,1.02,t,"mochi",sec>91&&sec<104?"wobble":(hop1?"hop":"idle"));
+      dumpling(x2,470,1.03,t,"bubu",hop2?"hop":"happy");
+      if(sec>91&&sec<104){sparkle(x1,410,10,t); }
+      if(sec>112&&sec<124){sparkle(x2,405,8,t);}
+    } else if(sec<185){
+      flower(920,420,2.15,t,8);
+      // petals open
+      const open=smooth((sec-139)/13);
+      ctx.save();ctx.translate(920,420);ctx.scale(open,open);
+      for(let i=0;i<8;i++){ctx.save();ctx.rotate(i*Math.PI/4);ellipse(0,-32,16,35,"#fff0c8");ctx.restore();}
+      ellipse(0,0,17,17,"#f4c96f");ctx.restore();
+      const hug=smooth((sec-166)/8);
+      dumpling(670+mix(0,45,hug),505,1.15,t,"mochi","happy");
+      dumpling(790-mix(0,45,hug),505,1.15,t,"bubu","happy");
+      for(let i=0;i<6;i++) sparkle(620+hash(i)*260,370+hash(i+40)*130,5+hash(i+80)*5,t+i);
+    } else {
+      flower(920,420,2.15,t,8);
+      dumpling(705,505,1.12,t,"mochi","happy");
+      dumpling(795,505,1.12,t,"bubu","happy");
+      titleCard(t);
+    }
+    // soft vignette
+    const vg=ctx.createRadialGradient(640,350,260,640,350,800);
+    vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(15,52,39,.18)");
+    ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+  }
+  function setupAudio(){
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return;
+    audio=new AC();
+    const master=audio.createGain();master.gain.value=.12;master.connect(audio.destination);
+    const notes=[261.63,329.63,392,523.25,392,329.63,293.66,349.23];
+    function tone(freq,when,dur,vol=.18,type="sine"){
+      const o=audio.createOscillator(),g=audio.createGain();
+      o.type=type;o.frequency.setValueAtTime(freq,when);
+      g.gain.setValueAtTime(.0001,when);g.gain.exponentialRampToValueAtTime(vol,when+.06);
+      g.gain.exponentialRampToValueAtTime(.0001,when+dur);
+      o.connect(g);g.connect(master);o.start(when);o.stop(when+dur+.03);
+    }
+    // Gentle original procedural music loop: no external files or network required.
+    const start=audio.currentTime;
+    let step=0;
+    const interval=setInterval(()=>{
+      if(!playing||!audio||audio.state!=="running"){clearInterval(interval);return;}
+      const now=audio.currentTime;
+      const n=notes[step%notes.length];
+      tone(n,now,.75,.11);
+      if(step%2===0)tone(n/2,now,.95,.07);
+      if(step%4===0)tone(n*1.5,now,.45,.035);
+      step++;
+    },650);
+    // soft opening chime
+    tone(523.25,start,.8,.12);tone(659.25,start+.22,.9,.09);tone(783.99,start+.48,1.1,.07);
+  }
+  function formatTime(s){
+    const left=Math.max(0,Math.ceil(DURATION-s));
+    return String(Math.floor(left/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0");
+  }
+  function frame(now){
+    if(!playing)return;
+    if(!lastFrame)lastFrame=now;
+    elapsed=Math.min(DURATION,(now-startedAt)/1000);
+    drawScene(elapsed);
+    fill.style.width=(elapsed/DURATION*100)+"%";
+    clock.textContent=formatTime(elapsed);
+    status.textContent=elapsed>=DURATION?"Fin":"Reproduciendo";
+    if(elapsed<35)caption.textContent="En un jardín escondido, dos pequeños amigos juegan entre las flores.";
+    else if(elapsed<65)caption.textContent="Al otro lado del lago les espera una flor extraordinaria.";
+    else if(elapsed<135)caption.textContent="Paso a paso, descubren que juntos pueden llegar más lejos.";
+    else if(elapsed<185)caption.textContent="La flor se abre y revela una sorpresa para los dos.";
+    else caption.textContent="La amistad hace que cada aventura sea mágica.";
+    if(elapsed>=DURATION){
+      playing=false;status.textContent="Película terminada";caption.textContent="Gracias por ver Dumpling Friends ✦";
+      return;
+    }
+    raf=requestAnimationFrame(frame);
+  }
+  async function checkForUpdate(){
+    // GitHub Pages serves this same static HTML. Check once before playback;
+    // never check or reload while the film is playing.
+    try{
+      if(!location.protocol.startsWith("http"))return;
+      const key="dumpling-update-reloaded";
+      const response=await fetch(location.href.split("#")[0]+"?updatecheck="+Date.now(),{cache:"no-store"});
+      if(!response.ok)return;
+      const text=await response.text();
+      const match=text.match(/<meta\s+name=["']build["']\s+content=["']([^"']+)["']/i);
+      const current=document.querySelector('meta[name="build"]')?.content;
+      if(match&&current&&match[1]!==current&&!sessionStorage.getItem(key)){
+        sessionStorage.setItem(key,"1");
+        location.reload();
+      }else if(match&&current&&match[1]===current){
+        sessionStorage.removeItem(key);
+      }
+    }catch(_){ /* Offline or restricted school network: continue normally. */ }
+  }
+  async function begin(){
+    if(playing)return;
+    startButton.disabled=true;startButton.textContent="Preparando...";
+    await checkForUpdate();
+    cover.classList.add("hidden");
+    playing=true;startedAt=performance.now();lastFrame=0;
+    try{setupAudio();if(audio&&audio.state==="suspended")await audio.resume();}catch(_){}
+    status.textContent="Reproduciendo";
+    cancelAnimationFrame(raf);raf=requestAnimationFrame(frame);
+  }
+  startButton.addEventListener("click",begin);
+  drawScene(0);
+})();
+</script>
+</body>
+</html>
